@@ -30,7 +30,10 @@ flowchart LR
 | Container | Trivy | HIGH/CRITICAL vulnerability with an available fix |
 | DAST | OWASP ZAP baseline | report uploaded as an artifact (informational, `-I`) |
 
-While building this repo, pip-audit flagged a published advisory against the first Flask version I pinned, and the pin was bumped before the first commit. That is the gate doing its job.
+The gates caught real issues while this repo was being built:
+
+- **pip-audit** flagged a published advisory against the first Flask version pinned; the pin was bumped before the first commit.
+- **Semgrep** failed the first pipeline run with 10 `github-actions-mutable-action-tag` findings: actions referenced by tag (`@v5`) can be silently repointed, as happened in past supply-chain compromises. Every action is now pinned to a full commit SHA, with the version in a comment.
 
 ## Secure-coding controls in the app
 

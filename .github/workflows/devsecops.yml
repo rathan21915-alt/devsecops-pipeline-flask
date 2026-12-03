@@ -1,0 +1,86 @@
+name: devsecops
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  test-and-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: Lint (incl. Bandit-equivalent S rules)
+        run: ruff check .
+      - name: Unit + security tests
+        run: pytest -q
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 git /repo --redact --exit-code 1
+
+  sast:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.95.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep (OWASP Top 10 + Python + Flask rules)
+        run: semgrep scan --config p/owasp-top-ten --config p/python --config p/flask --error --sarif --output semgrep.sarif
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+
+  sca-and-sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit==2.9.0 cyclonedx-bom==7.1.0
+      - name: Dependency vulnerability audit
+        run: pip-audit -r requirements.txt --strict
+      - name: Generate CycloneDX SBOM
+        run: cyclonedx-py requirements requirements.txt -o sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+
+  container-and-dast:
+    runs-on: ubuntu-latest
+    needs: [test-and-lint, sast, sca-and-sbom]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t notes-api:${{ github.sha }} .
+      - name: Trivy image scan (fail on HIGH/CRITICAL with a fix)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.57.1 \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 notes-api:${{ github.sha }}
+      - name: Start app
+        run: |
+          docker run -d --name api -p 8000:8000 notes-api:${{ github.sha }}
+          for i in $(seq 1 20); do curl -sf http://localhost:8000/health && break; sleep 1; done
+      - name: OWASP ZAP baseline (DAST)
+        run: |
+          docker run --rm --network host -v "$PWD/.zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://localhost:8000/health -c rules.tsv -J zap.json -I
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-report
+          path: .zap/zap.json

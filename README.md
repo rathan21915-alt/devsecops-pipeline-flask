@@ -34,6 +34,7 @@ The gates caught real issues while this repo was being built:
 
 - **pip-audit** flagged a published advisory against the first Flask version pinned; the pin was bumped before the first commit.
 - **Semgrep** failed the first pipeline run with 10 `github-actions-mutable-action-tag` findings: actions referenced by tag (`@v5`) can be silently repointed, as happened in past supply-chain compromises. Every action is now pinned to a full commit SHA, with the version in a comment.
+- **Trivy** then failed the image on a HIGH-severity CVE in `libzstd1` from the Debian base image that already had a fixed package. The Dockerfile now applies OS security updates at build time.
 
 ## Secure-coding controls in the app
 
